@@ -135,3 +135,42 @@ async def reinstantiate_care_journey(enrollment) -> list:
     # Carry over ad-hoc steps (not part of the template).
     new_journey.extend([s for s in old if s.get("is_adhoc")])
     return new_journey
+
+
+async def trim_steps_after_delivery() -> int:
+    """
+    One-off clean-up (idempotent, run at startup): drop PENDING trimester-bound
+    care steps planned after the expected delivery day (enrollment date + the
+    trimester horizon). Older builds could push them past delivery. Done,
+    skipped and ad-hoc steps are never touched. Returns enrollments changed.
+    """
+    from app.services.journey_service import (
+        TRIMESTER_HORIZON_DAYS, delivery_day, get_template_for_service,
+    )
+    from app.utils.ist import ist_date
+
+    horizon_ids: dict = {}   # service -> template step ids with a trimester horizon
+    changed = 0
+    enrollments = await Enrollment.find({
+        "is_deleted": False,
+        "journey_status": {"$ne": "stopped"},
+        "trimester": {"$in": list(TRIMESTER_HORIZON_DAYS)},
+        "journey.status": "pending",
+    }).to_list()
+    for e in enrollments:
+        service = e.journey_classification or e.service_enrolled
+        if service not in horizon_ids:
+            tpl = await get_template_for_service(service)
+            horizon_ids[service] = {st.step_id for st in (tpl.steps if tpl else []) if st.horizon == "trimester"}
+        ids = horizon_ids[service]
+        last_day = delivery_day(e.created_at, _coerce(e.trimester)) if e.created_at else None
+        if not ids or not last_day:
+            continue
+        keep = [s for s in (e.journey or [])
+                if not (s.get("status") == "pending" and s.get("template_step_id") in ids
+                        and s.get("planned_date") and ist_date(s["planned_date"]) > last_day)]
+        if len(keep) != len(e.journey or []):
+            e.journey = keep
+            await e.save()
+            changed += 1
+    return changed

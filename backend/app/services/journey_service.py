@@ -12,7 +12,9 @@ Scheduling rules (deterministic):
   - Trimester horizon (Antenatal): loop runs to delivery — T1 ~9mo, T2 ~6mo,
                     T3 ~3mo from anchor. A recurring step with horizon="trimester"
                     and no valid trimester in ctx emits NOTHING (the loop is only
-                    built once the agent sets a trimester).
+                    built once the agent sets a trimester). A trimester step
+                    whose date lands after delivery (anchor + horizon), e.g.
+                    after the weekend skip or 15-day cap push it, is dropped.
   - Weekend skip:   a planned date on Sat/Sun moves to the next Monday.
   - 15-day cap:     no two touchpoints (across ALL of a person's journeys) within
                     15 days — a colliding date is pushed forward to the next free
@@ -78,6 +80,13 @@ def apply_frequency_cap(d: datetime, scheduled: List[datetime], min_gap: int = M
     return d
 
 
+def delivery_day(anchor: datetime, trimester: Optional[str]):
+    """Expected delivery (IST day) for an Antenatal journey: anchor + the
+    trimester horizon. None when the trimester gives no horizon."""
+    days = TRIMESTER_HORIZON_DAYS.get(trimester or "")
+    return ist_date(anchor) + timedelta(days=days) if days else None
+
+
 def occurrence_offsets(step: JourneyStepDef, ctx: Optional[Dict[str, Any]]) -> List[int]:
     """
     Day-offsets (from anchor) at which this step occurs. One-off -> [offset].
@@ -125,8 +134,11 @@ def expand_steps(
 
     for step in sorted(steps, key=lambda s: s.order):
         offsets = occurrence_offsets(step, ctx)
+        last_day = delivery_day(anchor, (ctx or {}).get("trimester")) if step.horizon == "trimester" else None
         for occ_idx, off in enumerate(offsets):
             planned = apply_frequency_cap(anchor + timedelta(days=off), scheduled)
+            if last_day and ist_date(planned) > last_day:
+                continue  # nothing after delivery
             scheduled.append(planned)
             # Unique id per occurrence so PUT /{step_id} can target it.
             inst_id = step.step_id if (not step.recurrence_days and occ_idx == 0) else f"{step.step_id}-{occ_idx}"

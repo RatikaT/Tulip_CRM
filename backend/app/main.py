@@ -47,6 +47,10 @@ async def lifespan(app: FastAPI):
         n = await sync_stopped_states()
         if n:
             logger.info(f"Journey Status set to Closed on {n} stopped enrollment(s)")
+        from app.services.enrollment_helpers import trim_steps_after_delivery
+        n = await trim_steps_after_delivery()
+        if n:
+            logger.info(f"Removed care steps planned after delivery on {n} enrollment(s)")
     except Exception as e:
         logger.error(f"Journey Status preset failed (non-fatal): {e}")
     logger.info("CRM API started successfully")
