@@ -1512,6 +1512,63 @@ async def get_journey_state_options(current_user: dict = Depends(get_current_use
 
 
 # ---------------------------------------------------------------------------
+# Log a call options (Super Admin, Configurations)
+# ---------------------------------------------------------------------------
+class CallOptionsIn(BaseModel):
+    items: List[str]                       # the full list, in order (a rename is just the new label)
+
+
+async def _call_option_usage(field: str) -> dict:
+    key = "outcome" if field == "call_outcomes" else "reason"
+    pipe = [{"$match": {"is_deleted": False}}, {"$unwind": "$follow_ups"},
+            {"$match": {f"follow_ups.{key}": {"$nin": [None, ""]}}},
+            {"$group": {"_id": f"$follow_ups.{key}", "n": {"$sum": 1}}}]
+    return {r["_id"]: r["n"] async for r in get_database().enrollments.aggregate(pipe)}
+
+
+@router.get("/journey-state/call-options")
+async def get_call_options(current_user: dict = Depends(get_current_super_admin)):
+    """Log a call lists for Configurations: built-ins are locked."""
+    from app.services.journey_state import load_call_options, CALL_OPTION_FIELDS
+    await load_call_options()
+    out = {}
+    for field, (title, builtin, live) in CALL_OPTION_FIELDS.items():
+        use = await _call_option_usage(field)
+        out[field] = {"title": title, "items": [{"label": x, "builtin": x in builtin, "used": use.get(x, 0)}
+                                                for x in live]}
+    return out
+
+
+@router.put("/journey-state/call-options/{field}")
+async def save_call_options(field: str, body: CallOptionsIn,
+                            current_user: dict = Depends(get_current_super_admin)):
+    """Save one list. Built-ins can't be renamed or removed; added ones can.
+    Past calls keep the text they were saved with."""
+    from app.models.dropdown_config import DropdownConfig
+    from app.services.journey_state import load_call_options, tidy_call_options, CALL_OPTION_FIELDS
+    if field not in CALL_OPTION_FIELDS:
+        raise HTTPException(status_code=404, detail="Unknown list")
+    title, builtin, _ = CALL_OPTION_FIELDS[field]
+    items = [re.sub(r"\s+", " ", x).strip() for x in body.items]
+    if any(not x for x in items):
+        raise HTTPException(status_code=400, detail="An option can't be empty")
+    if len({x.lower() for x in items}) != len(items):
+        raise HTTPException(status_code=400, detail="Each option must be different")
+    missing = [b for b in builtin if b not in items]
+    if missing:
+        raise HTTPException(status_code=400, detail=f'"{missing[0]}" is built in and can\'t be removed')
+    cfg = await DropdownConfig.find_one({"field_name": field})
+    if not cfg:
+        cfg = DropdownConfig(field_name=field, display_name=title, category="enrollments")
+    cfg.options = tidy_call_options(builtin, items)
+    cfg.updated_at = datetime.utcnow()
+    await cfg.save()
+    await load_call_options()
+    logger.info(f"Call options '{field}' updated by {current_user.get('email')}: {cfg.options}")
+    return await get_call_options(current_user)
+
+
+# ---------------------------------------------------------------------------
 # Services & Journey Status lists (Super Admin, Configurations)
 # ---------------------------------------------------------------------------
 

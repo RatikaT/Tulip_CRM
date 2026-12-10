@@ -20,6 +20,10 @@ Enrollments - customers whose journey was active at the start, per Nurture
   Actioned = call / follow-up logged, care step done / skipped / rescheduled,
   next follow-up date / remarks / feedback changed, journey paused / stopped,
   DNC - within the dates.
+Service split (2026-12-10): every SPOC row and the Total also carry the same
+  counts per service (the live Services list, then "Service not defined" for a
+  blank or unknown service). Leads use Service Requested, enrollments Service
+  Enrolled, as they are now.
 Extra columns (combined Follow-up & SPOC sheet, 2026-11-18):
   New leads assigned = leads that reached the SPOC within the dates (created
     for them, assigned or reassigned), any status; actioned as above.
@@ -41,7 +45,9 @@ from app.services.activity_log import (
 )
 from app.utils.ist import ist_range_utc, to_ist
 from app.utils.mis_helpers import parse_dt
-from app.services.journey_state import call_summary
+from app.services.journey_state import call_summary, service_key, services
+
+NO_SERVICE = "Service not defined"
 
 FOLLOW_UP_STATUSES = {"Follow up-In Process", "Follow up-No Response"}
 LEAD_ACTIONS = {STATUS, REMARK, CALL_ADDED, FOLLOWUP_DATE}
@@ -86,15 +92,31 @@ def _bucket(d, F, T, W):
     return None
 
 
+def _zero():
+    return {b: [0, 0] for b in ALL_BUCKETS}
+
+
 def _empty(name):
-    return {"name": name, "counts": {b: [0, 0] for b in ALL_BUCKETS}, "items": []}
+    return {"name": name, "counts": _zero(), "by_service": {}, "items": []}
+
+
+def service_group(value) -> str:
+    """The Services-list entry a lead / enrollment counts under."""
+    return service_key(_v(value)) or NO_SERVICE
+
+
+def service_columns() -> List[str]:
+    return services() + [NO_SERVICE]
 
 
 def _add(rows, key, name, bucket, item):
     r = rows.setdefault(key, _empty(name))
-    r["counts"][bucket][0] += 1
-    if item["actioned"]:
-        r["counts"][bucket][1] += 1
+    svc = item.get("service_group") or NO_SERVICE
+    per = r["by_service"].setdefault(svc, _zero())
+    for cs in (r["counts"], per):
+        cs[bucket][0] += 1
+        if item["actioned"]:
+            cs[bucket][1] += 1
     r["items"].append({**item, "bucket": bucket})
 
 
@@ -173,6 +195,7 @@ async def build_sheet(start_day, end_day, only_user_id: Optional[str] = None,
         done = sorted(acts.get(l.lead_id, []))
         _add(lead_rows, owner, uname.get(owner, "Unknown"), b, {
             "type": "lead", "id": l.lead_id, "name": l.name or "-",
+            "service": _v(l.service_requested) or None, "service_group": service_group(l.service_requested),
             "status_start": st0 or "(new in period)", "status_now": _v(l.status),
             "date": fu.isoformat(), "date_label": _day(fu),
             "actioned": bool(done),
@@ -186,6 +209,7 @@ async def build_sheet(start_day, end_day, only_user_id: Optional[str] = None,
         owner_end = _owner_end(l)
         done = sorted(acts.get(l.lead_id, []))
         base = {"type": "lead", "id": l.lead_id, "name": l.name or "-",
+                "service": _v(l.service_requested) or None, "service_group": service_group(l.service_requested),
                 "status_start": _as_of(_v(l.status), st_ch.get(l.lead_id, []), F) if not (l.created_at and l.created_at >= F) else "(new in period)",
                 "status_now": _v(l.status),
                 "date": (l.follow_up_date.isoformat() if l.follow_up_date else ""), "date_label": _day(l.follow_up_date),
@@ -297,7 +321,8 @@ async def build_sheet(start_day, end_day, only_user_id: Optional[str] = None,
         done = sorted(eacts.get(eid, []))
         _add(enr_rows, key, uname.get(key) or spoc or "(No Nurture Buddy)", b, {
             "type": "enrollment", "id": eid, "name": e.subscriber_name or e.name or "-",
-            "service": e.service_enrolled, "why": why.get(key_date, ""),
+            "service": e.service_enrolled, "service_group": service_group(e.service_enrolled),
+            "why": why.get(key_date, ""),
             "date": key_date.isoformat(), "date_label": _day(key_date),
             "actioned": bool(done),
             "actions": [{"at": a.isoformat(), "what": w, "by": by} for a, w, by in done],
@@ -313,7 +338,8 @@ async def build_sheet(start_day, end_day, only_user_id: Optional[str] = None,
         key = by_name.get(spoc.lower()) or ("name:" + (spoc or "(No Nurture Buddy)"))
         _add(enr_rows, key, uname.get(key) or spoc or "(No Nurture Buddy)", "other", {
             "type": "enrollment", "id": eid, "name": e.subscriber_name or e.name or "-",
-            "service": e.service_enrolled, "why": "Worked on, not due in these dates",
+            "service": e.service_enrolled, "service_group": service_group(e.service_enrolled),
+            "why": "Worked on, not due in these dates",
             "date": "", "date_label": "-", "actioned": True,
             "actions": [{"at": a.isoformat(), "what": w, "by": by} for a, w, by in done],
         })
@@ -326,13 +352,21 @@ async def build_sheet(start_day, end_day, only_user_id: Optional[str] = None,
         for r in out:
             r["items"].sort(key=lambda i: (ALL_BUCKETS.index(i["bucket"]), i["date"]))
         out.sort(key=lambda r: r["name"])
-        totals = {b: [sum(r["counts"][b][0] for r in out), sum(r["counts"][b][1] for r in out)] for b in ALL_BUCKETS}
-        return {"rows": out, "totals": totals}
+        cols = service_columns()
+        for r in out:
+            r["by_service"] = {svc: r["by_service"].get(svc) or _zero() for svc in cols}
+
+        def total(get):
+            return {b: [sum(get(r)[b][0] for r in out), sum(get(r)[b][1] for r in out)] for b in ALL_BUCKETS}
+        totals = total(lambda r: r["counts"])
+        totals_by_service = {svc: total(lambda r, s=svc: r["by_service"][s]) for svc in cols}
+        return {"rows": out, "totals": totals, "totals_by_service": totals_by_service}
 
     return {
         "start": start_day.isoformat(), "end": end_day.isoformat(),
         "future_from": (end_day + timedelta(days=1)).isoformat(),
         "future_to": (end_day + timedelta(days=7)).isoformat(),
+        "services": service_columns(),
         "leads": finish(lead_rows),
         "enrollments": finish(enr_rows),
     }

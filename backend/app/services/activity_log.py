@@ -417,3 +417,59 @@ def summarize_by_person(rows: List[Dict]) -> List[Dict]:
         })
     out.sort(key=lambda x: (-x["total_actions"], x["name"]))
     return out
+
+
+# ---------------- By Person sheet: Lead and Enrollment columns grouped, split by service ----------------
+LEAD_OTHER = "Other edits"
+LEAD_COLUMNS = ["Leads worked", CREATED, ASSIGNED, REASSIGNED, STATUS, FOLLOWUP_DATE, CALL_ADDED,
+                CALL_EDITED, REMARK, OUTREACH_STEP, LEAD_OTHER, "Lead actions"]
+ENR_COLUMNS = ["Customers worked", CREATED, "Calls logged", "Care steps done", "Journey Status changed",
+               ANTENATAL_LEAD, "Paused / resumed / stopped / DNC", "Next follow-up date changed",
+               "Remarks / feedback", "Nurture Buddy changed", LEAD_OTHER, "Enrollment actions"]
+# Action -> column; anything not listed goes to that side's "Other edits",
+# so Lead actions + Enrollment actions always equals Total actions.
+_LEAD_COL = {CREATED: CREATED, ASSIGNED: ASSIGNED, REASSIGNED: REASSIGNED, STATUS: STATUS,
+             FOLLOWUP_DATE: FOLLOWUP_DATE, CALL_ADDED: CALL_ADDED, CALL_EDITED: CALL_EDITED,
+             REMARK: REMARK, OUTREACH_STEP: OUTREACH_STEP}
+_ENR_COL = {CREATED: CREATED, CALL_LOGGED: "Calls logged", ENR_FOLLOWUP: "Calls logged",
+            CARE_STEP: "Care steps done", JOURNEY_STATE: "Journey Status changed",
+            ANTENATAL_LEAD: ANTENATAL_LEAD, JOURNEY_PAUSED: "Paused / resumed / stopped / DNC",
+            JOURNEY_RESUMED: "Paused / resumed / stopped / DNC", JOURNEY_STOPPED: "Paused / resumed / stopped / DNC",
+            DNC: "Paused / resumed / stopped / DNC", FOLLOWUP_DATE: "Next follow-up date changed",
+            REMARK: "Remarks / feedback", REASSIGNED: "Nurture Buddy changed"}
+
+
+def by_person_and_service(rows: List[Dict]) -> List[Dict]:
+    """By Person sheet: per person an 'All services' block plus one block per
+    service (the record's current service). Each block has 'lead' and 'enr'
+    counts keyed by LEAD_COLUMNS / ENR_COLUMNS, and 'total'."""
+    from app.services.follow_up_sheet import service_group, service_columns
+    svcs = service_columns()
+
+    def blank():
+        return {"lead": defaultdict(int), "enr": defaultdict(int), "leads": set(), "enrs": set(), "total": 0}
+
+    people: Dict[str, Dict] = {}
+    for r in rows:
+        name = r.get("by") or "Unknown"
+        p = people.setdefault(name, {"name": name, "all": blank(), "svc": {s: blank() for s in svcs}, "last_at": None})
+        svc = service_group(r.get("service"))
+        is_lead = r["type"] == "Lead"
+        col = (_LEAD_COL if is_lead else _ENR_COL).get(r["action"], LEAD_OTHER)
+        for b in (p["all"], p["svc"][svc]):
+            b["lead" if is_lead else "enr"][col] += 1
+            b["total"] += 1
+            if r["action"] not in _NOT_WORK:
+                (b["leads"] if is_lead else b["enrs"]).add(r["record_id"])
+        if r["at"] and (p["last_at"] is None or r["at"] > p["last_at"]):
+            p["last_at"] = r["at"]
+
+    def flat(b):
+        lead = [len(b["leads"])] + [b["lead"].get(c, 0) for c in LEAD_COLUMNS[1:-1]]
+        enr = [len(b["enrs"])] + [b["enr"].get(c, 0) for c in ENR_COLUMNS[1:-1]]
+        return lead + [sum(lead[1:])] + enr + [sum(enr[1:])] + [b["total"]]
+
+    out = [{"name": p["name"], "last_activity": p["last_at"], "all": flat(p["all"]),
+            "services": [(s, flat(p["svc"][s])) for s in svcs]} for p in people.values()]
+    out.sort(key=lambda x: (-x["all"][-1], x["name"]))
+    return out

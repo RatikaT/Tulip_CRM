@@ -245,6 +245,7 @@ export function ItemList({ items, empty = 'Nothing here.' }: { items: SpocItem[]
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
               <span>{it.name}</span>
               {it.type === 'enrollment' && <ToneChip label="Enrollment" fg={C.purple} bg={C.purpleSoft} />}
+              {it.service && <ToneChip label={it.service} fg={C.primary} bg={C.primarySoft} />}
             </Box>
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap', minWidth: 0 }}>

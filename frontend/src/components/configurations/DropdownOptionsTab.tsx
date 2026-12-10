@@ -78,8 +78,9 @@ export default function DropdownOptionsTab() {
     setError(null);
     try {
       const response = await dropdownService.getDropdownConfigs();
-      // Services are managed in Configurations -> Services & Journey Status
-      setConfigs(response.configs.filter((c) => c.field_name !== 'service_enrolled'));
+      // Services and the Log a call lists are managed in Configurations -> Services & Journey Status
+      const own = ['service_enrolled', 'call_outcomes', 'not_connected_reasons'];
+      setConfigs(response.configs.filter((c) => !own.includes(c.field_name)));
     } catch (err) {
       console.error('Failed to fetch dropdown configs:', err);
       setError('Failed to load dropdown configurations');

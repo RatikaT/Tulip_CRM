@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
-  Box, Button, CircularProgress, Table, TableBody, TableCell, TableHead, TableRow, Typography,
+  Box, Button, CircularProgress, FormControlLabel, IconButton, Switch, Table, TableBody, TableCell, TableHead,
+  TableRow, Typography,
 } from '@mui/material';
+import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
+import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import DownloadIcon from '@mui/icons-material/Download';
 import { toast } from 'react-toastify';
 import api from '../../services/api';
@@ -21,14 +24,18 @@ interface SheetItem {
   status_start?: string;
   status_now?: string;
   service?: string;
+  service_group?: string;
   why?: string;
 }
-interface SheetRow { name: string; counts: Record<Bucket, [number, number]>; items: SheetItem[] }
-interface SheetPart { rows: SheetRow[]; totals: Record<Bucket, [number, number]> }
+type Counts = Record<Bucket, [number, number]>;
+interface SheetRow { name: string; counts: Counts; by_service?: Record<string, Counts>; items: SheetItem[] }
+interface SheetPart { rows: SheetRow[]; totals: Counts; totals_by_service?: Record<string, Counts> }
 interface FollowUpSheet {
   start: string; end: string; future_from: string; future_to: string;
+  services?: string[];
   leads: SheetPart; enrollments: SheetPart;
 }
+const NO_SERVICE = 'Service not defined';
 
 const BUCKET_LABEL: Record<Bucket, string> = { overdue: 'Overdue', due: 'Due', future: 'Future (1 week)', new: 'New leads assigned', other: 'Worked on, not due' };
 const d = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
@@ -45,9 +52,10 @@ function toSpocItems(items: SheetItem[]): SpocItem[] {
         : (i.bucket === 'overdue' ? 'enrOver' : i.bucket === 'due' ? 'enrDue' : ''),
     why: i.type === 'lead'
       ? `${i.why ? `${i.why} · ` : `Follow-up ${i.date_label} · `}status then: ${i.status_start} · now: ${i.status_now}`
-      : `${i.why || ''}${i.service ? ` · ${i.service}` : ''}`,
+      : i.why || '',
     acted: i.actioned,
     actions: i.actions,
+    service: i.service || NO_SERVICE,
   })) as SpocItem[];
 }
 
@@ -63,6 +71,24 @@ export default function FollowUpSheetCard({
   const [sheet, setSheet] = useState<FollowUpSheet | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  // Service split: rows opened one by one with the arrow, or all with the switch
+  const [splitAll, setSplitAll] = useState(false);
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const isOpen = (key: string) => splitAll || opened.has(key);
+  const toggleRow = (key: string) => {
+    if (splitAll) {
+      // Switching one row off while "all" is on: keep the others open
+      const all = new Set<string>();
+      sheet?.leads.rows.forEach((r) => all.add(`Leads:${r.name}`));
+      sheet?.enrollments.rows.forEach((r) => all.add(`Enrollments:${r.name}`));
+      all.add('Leads:Total'); all.add('Enrollments:Total');
+      all.delete(key);
+      setSplitAll(false);
+      setOpened(all);
+      return;
+    }
+    setOpened((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  };
 
   useEffect(() => {
     let alive = true;
@@ -98,11 +124,12 @@ export default function FollowUpSheetCard({
     }
   };
 
-  const open = (who: string, items: SheetItem[], bucket: Bucket, actioned: boolean | null, kind: string) => {
-    const list = items.filter((i) => i.bucket === bucket && (actioned === null || i.actioned === actioned));
+  const open = (who: string, items: SheetItem[], bucket: Bucket, actioned: boolean | null, kind: string, svc?: string) => {
+    const list = items.filter((i) => i.bucket === bucket && (actioned === null || i.actioned === actioned)
+      && (!svc || (i.service_group || NO_SERVICE) === svc));
     openDrawer({
       kind: 'items',
-      title: `${who} · ${kind} · ${BUCKET_LABEL[bucket]}${actioned ? ' · actioned' : ''} (${list.length})`,
+      title: `${who} · ${kind}${svc ? ` · ${svc}` : ''} · ${BUCKET_LABEL[bucket]}${actioned ? ' · actioned' : ''} (${list.length})`,
       sub: `${period}. Actioned = done within these dates.`,
       items: toSpocItems(list),
     });
@@ -115,6 +142,34 @@ export default function FollowUpSheetCard({
       </Button>
     ) : <Typography component="span" sx={{ ...monoSx, color: 'text.disabled' }}>0</Typography>
   );
+
+  const services = sheet?.services || [];
+  const zero = { overdue: [0, 0], due: [0, 0], future: [0, 0], new: [0, 0], other: [0, 0] } as Counts;
+  const nameCell = (label: string, key: string, bold: boolean) => (
+    <TableCell sx={{ fontWeight: bold ? 600 : 700, whiteSpace: 'nowrap' }}>
+      {services.length > 0 && (
+        <IconButton size="small" onClick={() => toggleRow(key)} aria-label={`Split ${label} by service`} sx={{ ml: -1, mr: 0.25 }}>
+          {isOpen(key) ? <KeyboardArrowDownIcon fontSize="small" /> : <KeyboardArrowRightIcon fontSize="small" />}
+        </IconButton>
+      )}
+      {label}
+    </TableCell>
+  );
+  // One row of numbers; onClick null = plain numbers (Total rows)
+  const cells = (cs: Counts, isLead: boolean, onClick: ((b: Bucket, act: boolean | null) => void) | null) => {
+    const cell = (k: string, v: number, b: Bucket, act: boolean | null, tone?: string) => (
+      <TableCell key={k} align="center" sx={onClick ? undefined : monoSx}>
+        {onClick ? num(v, () => onClick(b, act), tone) : v}
+      </TableCell>
+    );
+    return [
+      ...(['overdue', 'due', 'future'] as Bucket[]).flatMap((b) => [
+        cell(`${b}t`, cs[b][0], b, null), cell(`${b}a`, cs[b][1], b, true, C.ok),
+      ]),
+      ...(isLead ? [cell('nt', cs.new[0], 'new', null), cell('na', cs.new[1], 'new', true, C.ok)] : []),
+      cell('ot', cs.other[0], 'other', null),
+    ];
+  };
 
   const head = { fontWeight: 700, fontSize: '0.75rem', bgcolor: C.sunk, textAlign: 'center' as const, whiteSpace: 'nowrap' as const };
   const table = (part: SheetPart, kind: string, whoLabel: string, isLead: boolean) => (
@@ -141,30 +196,33 @@ export default function FollowUpSheetCard({
         <TableBody>
           {part.rows.length === 0 ? (
             <TableRow><TableCell colSpan={isLead ? 10 : 8} sx={{ color: 'text.secondary', textAlign: 'center' }}>Nothing in these dates.</TableCell></TableRow>
-          ) : part.rows.map((r) => (
-            <TableRow key={r.name} hover>
-              <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
-              {(['overdue', 'due', 'future'] as Bucket[]).map((b) => [
-                <TableCell key={`${b}t`} align="center">{num(r.counts[b][0], () => open(r.name, r.items, b, null, kind))}</TableCell>,
-                <TableCell key={`${b}a`} align="center">{num(r.counts[b][1], () => open(r.name, r.items, b, true, kind), C.ok)}</TableCell>,
-              ])}
-              {isLead && <TableCell align="center">{num(r.counts.new[0], () => open(r.name, r.items, 'new', null, kind))}</TableCell>}
-              {isLead && <TableCell align="center">{num(r.counts.new[1], () => open(r.name, r.items, 'new', true, kind), C.ok)}</TableCell>}
-              <TableCell align="center">{num(r.counts.other[0], () => open(r.name, r.items, 'other', null, kind))}</TableCell>
-            </TableRow>
-          ))}
-          {part.rows.length > 1 && (
-            <TableRow sx={{ '& td': { fontWeight: 700, bgcolor: C.sunk } }}>
-              <TableCell>Total</TableCell>
-              {(['overdue', 'due', 'future'] as Bucket[]).map((b) => [
-                <TableCell key={`${b}t`} align="center" sx={monoSx}>{part.totals[b][0]}</TableCell>,
-                <TableCell key={`${b}a`} align="center" sx={monoSx}>{part.totals[b][1]}</TableCell>,
-              ])}
-              {isLead && <TableCell align="center" sx={monoSx}>{part.totals.new[0]}</TableCell>}
-              {isLead && <TableCell align="center" sx={monoSx}>{part.totals.new[1]}</TableCell>}
-              <TableCell align="center" sx={monoSx}>{part.totals.other[0]}</TableCell>
-            </TableRow>
-          )}
+          ) : part.rows.map((r) => {
+            const key = `${kind}:${r.name}`;
+            return [
+              <TableRow key={key} hover>
+                {nameCell(r.name, key, true)}
+                {cells(r.counts, isLead, (b, act) => open(r.name, r.items, b, act, kind))}
+              </TableRow>,
+              ...(isOpen(key) ? services.map((svc) => (
+                <TableRow key={`${key}:${svc}`} sx={{ '& td': { bgcolor: '#fcfcfd', fontSize: '0.8rem' } }}>
+                  <TableCell sx={{ pl: 5, color: 'text.secondary' }}>{svc}</TableCell>
+                  {cells(r.by_service?.[svc] || zero, isLead, (b, act) => open(r.name, r.items, b, act, kind, svc))}
+                </TableRow>
+              )) : []),
+            ];
+          })}
+          {part.rows.length > 1 && [
+            <TableRow key="total" sx={{ '& td': { fontWeight: 700, bgcolor: C.sunk } }}>
+              {nameCell('Total', `${kind}:Total`, false)}
+              {cells(part.totals, isLead, null)}
+            </TableRow>,
+            ...(isOpen(`${kind}:Total`) ? services.map((svc) => (
+              <TableRow key={`total:${svc}`} sx={{ '& td': { bgcolor: C.sunk, fontSize: '0.8rem' } }}>
+                <TableCell sx={{ pl: 5, color: 'text.secondary' }}>{svc}</TableCell>
+                {cells(part.totals_by_service?.[svc] || zero, isLead, null)}
+              </TableRow>
+            )) : []),
+          ]}
         </TableBody>
       </Table>
     </Box>
@@ -174,6 +232,12 @@ export default function FollowUpSheetCard({
     <SectionCard
       title="Follow-up & SPOC Sheet"
       action={
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <FormControlLabel
+          control={<Switch size="small" checked={splitAll} onChange={(e) => { setSplitAll(e.target.checked); setOpened(new Set()); }} />}
+          label={<Typography variant="body2" sx={{ fontWeight: 600 }}>Split by service</Typography>}
+          sx={{ mr: 0.5 }}
+        />
         <Button
           variant="outlined"
           size="small"
@@ -184,6 +248,7 @@ export default function FollowUpSheetCard({
         >
           Download
         </Button>
+        </Box>
       }
       subtitle={<>Per SPOC for {period}: follow-ups that were overdue, due, or due in the next 7 days, and how many were actioned <b>within these dates</b>. Click any number for the list.</>}
     >

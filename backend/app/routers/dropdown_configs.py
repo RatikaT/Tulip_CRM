@@ -15,6 +15,16 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# Edited only from Configurations' own screens, which enforce their rules
+# (built-in values locked): Services and the Log a call lists.
+_OWN_SCREEN = {"service_enrolled", "call_outcomes", "not_connected_reasons"}
+
+
+def _check_editable(field_name: str):
+    if field_name in _OWN_SCREEN:
+        raise HTTPException(status_code=400,
+                            detail="Edit this list in Configurations → Services & Journey Status")
+
 
 # Pydantic schemas for request/response
 class DropdownConfigResponse(BaseModel):
@@ -108,6 +118,7 @@ async def update_dropdown_config(
     current_user: dict = Depends(get_current_admin)
 ):
     """Update dropdown options (Admin only)"""
+    _check_editable(field_name)
     config = await DropdownConfig.find_one(DropdownConfig.field_name == field_name)
 
     if not config:
@@ -137,6 +148,7 @@ async def add_dropdown_option(
     current_user: dict = Depends(get_current_admin)
 ):
     """Add a new option to a dropdown (Admin only)"""
+    _check_editable(field_name)
     config = await DropdownConfig.find_one(DropdownConfig.field_name == field_name)
 
     if not config:
@@ -190,6 +202,7 @@ async def remove_dropdown_option(
     current_user: dict = Depends(get_current_admin)
 ):
     """Remove an option from a dropdown (Admin only)"""
+    _check_editable(field_name)
     config = await DropdownConfig.find_one(DropdownConfig.field_name == field_name)
 
     if not config:

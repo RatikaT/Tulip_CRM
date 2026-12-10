@@ -109,6 +109,7 @@ async def load_config() -> None:
     NEEDS_NOTE.clear(); NEEDS_NOTE.update(notes)
     CONVERTS.clear(); CONVERTS.update(converts)
     SERVICES[:] = services
+    await load_call_options()
 
 
 def services() -> List[str]:
@@ -292,9 +293,44 @@ async def preset_missing_states() -> int:
 # ---------------- Log a call ----------------
 CONNECTED = "Connected"
 NOT_CONNECTED = "Not connected"
-CALL_OUTCOMES = ["Feedback taken", "Asked for call back", "Appointment booked",
+# Built-in call outcomes / not-connected reasons: locked (the system relies on
+# them - next-date rule, "Others" description, older Action Taken field).
+# Super Admin can add more in Configurations; the live lists below are refreshed
+# from the "call_outcomes" / "not_connected_reasons" DropdownConfig rows.
+BUILTIN_CALL_OUTCOMES = ["Feedback taken", "Asked for call back", "Appointment booked",
                  "Liaised with partner team", "No action required", "Others"]
-NOT_CONNECTED_REASONS = ["No answer", "Switched off", "Wrong number", "Others"]
+BUILTIN_NOT_CONNECTED_REASONS = ["No answer", "Switched off", "Wrong number", "Others"]
+CALL_OUTCOMES = list(BUILTIN_CALL_OUTCOMES)
+NOT_CONNECTED_REASONS = list(BUILTIN_NOT_CONNECTED_REASONS)
+CALL_OPTION_FIELDS = {"call_outcomes": ("Call outcomes (Connected)", BUILTIN_CALL_OUTCOMES, CALL_OUTCOMES),
+                      "not_connected_reasons": ("Not connected reasons", BUILTIN_NOT_CONNECTED_REASONS,
+                                                NOT_CONNECTED_REASONS)}
+OTHERS = "Others"
+
+
+def tidy_call_options(builtin: List[str], values: List[str]) -> List[str]:
+    """Built-ins always present, no duplicates, "Others" last."""
+    out, seen = [], set()
+    for v in list(values) + [b for b in builtin if b not in values]:
+        v = (v or "").strip()
+        if v and v.lower() not in seen:
+            seen.add(v.lower())
+            out.append(v)
+    if OTHERS in out:
+        out.remove(OTHERS)
+        out.append(OTHERS)
+    return out
+
+
+async def load_call_options() -> None:
+    """Refresh the Log a call lists from Configurations (seed them if missing)."""
+    from app.models.dropdown_config import DropdownConfig
+    for field, (title, builtin, live) in CALL_OPTION_FIELDS.items():
+        cfg = await DropdownConfig.find_one({"field_name": field})
+        if not cfg:
+            cfg = DropdownConfig(field_name=field, display_name=title, category="enrollments", options=list(builtin))
+            await cfg.insert()
+        live[:] = tidy_call_options(builtin, cfg.options or [])
 CALL_BACK = "Asked for call back"
 
 

@@ -57,6 +57,7 @@ import DropdownOptionsTab from '../components/configurations/DropdownOptionsTab'
 import CareJourneysTab from '../components/configurations/CareJourneysTab';
 import FieldSettingsTab from '../components/configurations/FieldSettingsTab';
 import ServicesJourneyStatusTab from '../components/configurations/ServicesJourneyStatusTab';
+import CallOptionsSection from '../components/configurations/CallOptionsSection';
 import { useAuthStore } from '../stores/authStore';
 import { brandColors } from '../theme';
 
@@ -798,6 +799,7 @@ export default function ConfigurationsPage() {
         {isSuperAdmin && (
           <TabPanel value={tabValue} index={5}>
             <ServicesJourneyStatusTab />
+            <CallOptionsSection />
           </TabPanel>
         )}
       </Paper>

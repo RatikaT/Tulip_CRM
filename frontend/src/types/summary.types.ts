@@ -36,6 +36,8 @@ export interface SpocItem {
   why: string;
   acted: boolean;
   actions: SpocAction[];
+  /** Follow-up Sheet only: the lead's / customer's service */
+  service?: string;
 }
 
 export interface SpocResultEntry {

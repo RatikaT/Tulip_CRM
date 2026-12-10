@@ -1418,12 +1418,11 @@ async def export_activity_log(
     from app.utils.excel_export import (
         write_headers, write_row, finalize, summary_sheet, summary_kv,
     )
-    from app.services.activity_log import collect_activity, summarize_by_person, summary_columns
+    from app.services.activity_log import collect_activity, summarize_by_person
 
     sd, ed, f, t = _activity_window(start, end)
     rows = await collect_activity(f, t)
     people = summarize_by_person(rows)
-    cols = summary_columns(people)
 
     wb = Workbook()
     wb.remove(wb.active)
@@ -1433,15 +1432,48 @@ async def export_activity_log(
     summary_kv(sm, "Total actions", len(rows))
     summary_kv(sm, "People active", len(people))
 
+    # By Person: Lead columns together, Enrollment columns together, split by service
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from app.services.activity_log import LEAD_COLUMNS, ENR_COLUMNS, by_person_and_service
     ws_p = wb.create_sheet("By Person")
-    write_headers(ws_p, ["Person", "Leads Worked", "Enrollments Worked", *cols,
-                         "Total Actions", "Last Activity"])
-    for r, p in enumerate(people, 2):
-        write_row(ws_p, r, [p["name"], p["leads_worked"], p["enrollments_worked"],
-                            *[p["counts"][c] for c in cols],
-                            p["total_actions"], p["last_activity"]],
-                  dt_cols={len(cols) + 5})
-    finalize(ws_p)
+    ws_p.sheet_properties.outlinePr.summaryBelow = False
+    nL, nE = len(LEAD_COLUMNS), len(ENR_COLUMNS)
+    tot_c = 3 + nL + nE
+    period = f"Period (IST): {sd.strftime('%d %b %Y')} to {ed.strftime('%d %b %Y')}"
+    ws_p.cell(row=1, column=1, value=period).font = Font(bold=True, size=12)
+    lead_fill, enr_fill = PatternFill("solid", fgColor="DCE6F7"), PatternFill("solid", fgColor="E2F4EA")
+    spoc_fill = PatternFill("solid", fgColor="F2F4F7")
+    wrap = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    for c1, c2, label, fill in ((3, 2 + nL, "LEADS", lead_fill), (3 + nL, 2 + nL + nE, "ENROLLMENTS", enr_fill)):
+        ws_p.merge_cells(start_row=2, start_column=c1, end_row=2, end_column=c2)
+        x = ws_p.cell(row=2, column=c1, value=label)
+        x.font, x.alignment = Font(bold=True), wrap
+        for c in range(c1, c2 + 1):
+            ws_p.cell(row=2, column=c).fill = fill
+    heads = ["Person", "Service", *LEAD_COLUMNS, *ENR_COLUMNS, "Total actions", "Last activity"]
+    for c, h in enumerate(heads, 1):
+        x = ws_p.cell(row=3, column=c, value=h)
+        x.font, x.alignment = Font(bold=True), wrap
+        x.fill = lead_fill if 3 <= c < 3 + nL else enr_fill if 3 + nL <= c < tot_c else PatternFill("solid", fgColor="D6E0EC")
+    ws_p.row_dimensions[3].height = 45
+    r = 4
+    for p in by_person_and_service(rows):
+        write_row(ws_p, r, [p["name"], "All services", *p["all"], p["last_activity"]], dt_cols={tot_c + 1})
+        for c in range(1, tot_c + 2):
+            ws_p.cell(row=r, column=c).font = Font(bold=True)
+            ws_p.cell(row=r, column=c).fill = spoc_fill
+        r += 1
+        for svc, vals in p["services"]:
+            write_row(ws_p, r, [None, "   " + svc, *vals, None])
+            ws_p.row_dimensions[r].outline_level = 1
+            r += 1
+    ws_p.freeze_panes = "C4"
+    ws_p.column_dimensions["A"].width = 22
+    ws_p.column_dimensions["B"].width = 22
+    from openpyxl.utils import get_column_letter
+    for c in range(3, tot_c + 1):
+        ws_p.column_dimensions[get_column_letter(c)].width = 12
+    ws_p.column_dimensions[get_column_letter(tot_c + 1)].width = 18
 
     ws = wb.create_sheet("Activity Log")
     write_headers(ws, ["Date & Time (IST)", "Type", "Record ID", "Customer", "Service",
@@ -1701,6 +1733,7 @@ async def export_follow_up_sheet(
     wb = Workbook()
     ws = wb.active
     ws.title = "Summary"
+    ws.sheet_properties.outlinePr.summaryBelow = False  # service rows fold under their SPOC
     thin = Side(style="thin", color="999999")
     box = Border(left=thin, right=thin, top=thin, bottom=thin)
     bold = Font(bold=True)
@@ -1732,55 +1765,71 @@ async def export_follow_up_sheet(
         row += 1
         cell(row, 1, label, b=True, fill=head_fill)
         ws.merge_cells(start_row=row, start_column=1, end_row=row + 1, end_column=1)
-        cell(row, 2, "Overdue", b=True, fill=head_fill, merge_to=3)
-        cell(row, 4, "Due", b=True, fill=head_fill, merge_to=5)
-        cell(row, 6, f"Future (1 week: {fmt(date.fromisoformat(rep['future_from']))} to {fmt(date.fromisoformat(rep['future_to']))})",
-             b=True, fill=head_fill, merge_to=7)
+        cell(row, 2, "Service", b=True, fill=head_fill)
+        ws.merge_cells(start_row=row, start_column=2, end_row=row + 1, end_column=2)
+        cell(row, 3, "Overdue", b=True, fill=head_fill, merge_to=4)
+        cell(row, 5, "Due", b=True, fill=head_fill, merge_to=6)
+        cell(row, 7, f"Future (1 week: {fmt(date.fromisoformat(rep['future_from']))} to {fmt(date.fromisoformat(rep['future_to']))})",
+             b=True, fill=head_fill, merge_to=8)
         extra_fill = PatternFill("solid", fgColor="E2F4EA")
         if is_lead:
-            cell(row, 8, "New leads assigned", b=True, fill=extra_fill, merge_to=9)
-            cell(row, 10, "Other leads worked", b=True, fill=extra_fill)
+            cell(row, 9, "New leads assigned", b=True, fill=extra_fill, merge_to=10)
+            cell(row, 11, "Other leads worked", b=True, fill=extra_fill)
         else:
-            cell(row, 8, "Other customers worked", b=True, fill=extra_fill)
+            cell(row, 9, "Other customers worked", b=True, fill=extra_fill)
         row += 1
         subs = ["Total Overdue", "Actioned Overdue", "Total Due", "Actioned Due",
                 "Total Future follow up", "Actioned Future follow up"]
         subs += ["Total New", "Actioned New", "Worked on, not due"] if is_lead else ["Worked on, not due"]
-        for c, h in enumerate(subs, 2):
-            cell(row, c, h, b=True, fill=head_fill if c <= 7 else extra_fill)
+        for c, h in enumerate(subs, 3):
+            cell(row, c, h, b=True, fill=head_fill if c <= 8 else extra_fill)
         row += 1
 
         def vals(cs):
             v = [cs["overdue"][0], cs["overdue"][1], cs["due"][0], cs["due"][1], cs["future"][0], cs["future"][1]]
             return v + ([cs["new"][0], cs["new"][1], cs["other"][0]] if is_lead else [cs["other"][0]])
-        for r in part["rows"]:
-            cell(row, 1, r["name"], b=True)
-            for c, v in enumerate(vals(r["counts"]), 2):
-                cell(row, c, v)
+
+        def block(name, counts, by_service, fill=None):
+            """'All services' row, then one collapsible row per service."""
+            nonlocal row
+            cell(row, 1, name, b=True, fill=fill)
+            cell(row, 2, "All services", b=True, fill=fill)
+            for c, v in enumerate(vals(counts), 3):
+                cell(row, c, v, b=True, fill=fill)
             row += 1
-        cell(row, 1, "Total", b=True)
-        for c, v in enumerate(vals(part["totals"]), 2):
-            cell(row, c, v, b=True)
-        row += 3
+            for svc in rep["services"]:
+                cell(row, 1, None)
+                ws.cell(row=row, column=2, value="   " + svc).border = box
+                for c, v in enumerate(vals(by_service[svc]), 3):
+                    cell(row, c, v)
+                ws.row_dimensions[row].outline_level = 1
+                row += 1
+        spoc_fill = PatternFill("solid", fgColor="F2F4F7")
+        for r in part["rows"]:
+            block(r["name"], r["counts"], r["by_service"], spoc_fill)
+        block("Total", part["totals"], part["totals_by_service"], head_fill)
+        row += 2
     ws.column_dimensions["A"].width = 30
-    for col in "BCDEFGHIJ":
+    ws.column_dimensions["B"].width = 24
+    for col in "CDEFGHIJK":
         ws.column_dimensions[col].width = 18
 
     B = {"overdue": "Overdue", "due": "Due", "future": "Future", "new": "New lead assigned",
          "other": "Other worked (not due)"}
     ws_l = wb.create_sheet("Leads detail")
-    write_headers(ws_l, ["SPOC", "Lead ID", "Customer", "Status at start", "Status now", "Follow-up date",
+    write_headers(ws_l, ["SPOC", "Lead ID", "Customer", "Service", "Status at start", "Status now", "Follow-up date",
                          "Bucket", "Why on the list", "Actioned?", "What was done", "Done by", "When (IST)"])
     i = 2
     for r in rep["leads"]["rows"]:
         for it in r["items"]:
             last = it["actions"][-1] if it["actions"] else None
-            write_row(ws_l, i, [r["name"], it["id"], it["name"], it["status_start"], it["status_now"],
+            write_row(ws_l, i, [r["name"], it["id"], it["name"], it.get("service") or "Service not defined",
+                                it["status_start"], it["status_now"],
                                 it["date_label"], B[it["bucket"]], it.get("why") or {"overdue": "Follow-up date before the dates", "due": "Follow-up date within the dates", "future": "Follow-up date in the next 7 days"}.get(it["bucket"]),
                                 "Yes" if it["actioned"] else "No",
                                 "; ".join(a["what"] for a in it["actions"]) or None,
                                 ", ".join(dict.fromkeys(a["by"] for a in it["actions"])) or None,
-                                datetime.fromisoformat(last["at"]) if last else None], dt_cols={12})
+                                datetime.fromisoformat(last["at"]) if last else None], dt_cols={13})
             i += 1
     finalize(ws_l, cap=60)
 
@@ -1791,7 +1840,7 @@ async def export_follow_up_sheet(
     for r in rep["enrollments"]["rows"]:
         for it in r["items"]:
             last = it["actions"][-1] if it["actions"] else None
-            write_row(ws_e, i, [r["name"], it["id"], it["name"], it.get("service"), it["why"],
+            write_row(ws_e, i, [r["name"], it["id"], it["name"], it.get("service") or "Service not defined", it["why"],
                                 B[it["bucket"]], "Yes" if it["actioned"] else "No",
                                 "; ".join(a["what"] for a in it["actions"]) or None,
                                 ", ".join(dict.fromkeys(a["by"] for a in it["actions"])) or None,
