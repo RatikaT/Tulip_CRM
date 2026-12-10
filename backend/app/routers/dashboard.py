@@ -134,11 +134,11 @@ async def get_dashboard_metrics(
         "created_at": {"$gte": today_start_utc, "$lt": today_end_utc}
     }).count()
 
-    # Follow-ups today (IST)
-    follow_ups_today = await Lead.find({
-        **base_query,
-        "follow_up_date": {"$gte": today_start_utc, "$lt": today_end_utc}
-    }).count()
+    # Follow-ups today: the same rule as the Leads page card (open, non-duplicate
+    # leads due today + overdue), so the two numbers always match.
+    from app.routers.leads import follow_ups_due
+    fu_due_ids, fu_overdue_ids = await follow_ups_due(current_user)
+    follow_ups_today = len(fu_due_ids) + len(fu_overdue_ids)
 
     # Leads by status
     status_pipeline = [
@@ -205,13 +205,24 @@ async def get_dashboard_metrics(
     enrollments_by_action = {item["_id"]: item["count"] for item in action_result if item["_id"]}
 
     # NEW METRICS:
-    # 1. Leads enrolled today - leads whose status changed to "Enrolled" today
-    # We check for status="Enrolled" AND updated_at is today
+    # 1. Leads enrolled today - leads whose status was changed to "Enrolled" today
+    # (from the history, like the reports), plus leads created as Enrolled today.
+    # Editing an older Enrolled lead today no longer counts.
+    enrolled_logs = await AuditLog.find({
+        "timestamp": {"$gte": today_start_utc, "$lt": today_end_utc},
+        "changes": {"$elemMatch": {"field": "status", "new_value": LeadStatus.ENROLLED.value}},
+    }).to_list()
+    created_enrolled = await Lead.find({
+        **base_query,
+        "status": LeadStatus.ENROLLED.value,
+        "created_at": {"$gte": today_start_utc, "$lt": today_end_utc},
+    }).to_list()
+    enrolled_ids = {lg.lead_id for lg in enrolled_logs} | {l.lead_id for l in created_enrolled}
     leads_enrolled_today = await Lead.find({
         **base_query,
-        "status": "Enrolled",
-        "updated_at": {"$gte": today_start_utc, "$lt": today_end_utc}
-    }).count()
+        "lead_id": {"$in": list(enrolled_ids)},
+        "status": LeadStatus.ENROLLED.value,
+    }).count() if enrolled_ids else 0
 
     # 2. Leads with follow-up today (already calculated as follow_ups_today above)
     # Using the same value
@@ -244,6 +255,8 @@ async def get_dashboard_metrics(
         # New metrics for stat cards
         "leads_enrolled_today": leads_enrolled_today,
         "leads_followup_today": follow_ups_today,  # Same as follow_ups_today
+        "leads_followup_due_today": len(fu_due_ids),
+        "leads_followup_overdue": len(fu_overdue_ids),
         "enrollments_followup_today": enrollments_followup_today
     }
 

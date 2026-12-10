@@ -12,6 +12,7 @@ import {
   IconButton,
   Tooltip,
   Button,
+  Chip,
 } from '@mui/material';
 import PeopleIcon from '@mui/icons-material/People';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
@@ -46,6 +47,7 @@ import { useAuthStore } from '../stores/authStore';
 import api from '../services/api';
 import { format } from 'date-fns';
 import { toast } from 'react-toastify';
+import { savePersistedFilters } from '../utils/filterPersistence';
 import BirthdaysTodayWidget from '../components/dashboard/BirthdaysTodayWidget';
 
 interface DashboardMetrics {
@@ -71,6 +73,8 @@ interface DashboardMetrics {
   // New admin metrics
   leads_enrolled_today: number;
   leads_followup_today: number;
+  leads_followup_due_today?: number;
+  leads_followup_overdue?: number;
 }
 
 interface MetricCardProps {
@@ -80,15 +84,18 @@ interface MetricCardProps {
   icon: React.ReactNode;
   color: string;
   footer?: React.ReactNode;
+  onClick?: () => void;
 }
 
 const COLORS = ['#1E4088', '#E84A8A', '#7B4B94', '#4CAF50', '#FF9800', '#2196F3', '#9C27B0'];
 
-function MetricCard({ title, subtitle, value, icon, color, footer }: MetricCardProps) {
+function MetricCard({ title, subtitle, value, icon, color, footer, onClick }: MetricCardProps) {
   return (
     <Card
       elevation={0}
+      onClick={onClick}
       sx={{
+        cursor: onClick ? 'pointer' : undefined,
         height: '100%',
         position: 'relative',
         overflow: 'hidden',
@@ -157,6 +164,12 @@ export default function DashboardPage() {
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
   const isSuperAdmin = user?.role === 'super_admin';
   const navigate = useNavigate();
+  // Open the Leads page with one card filter applied (other filters cleared,
+  // so the list matches the number on the card).
+  const openLeadsWith = (kpi: string) => {
+    savePersistedFilters('tulip_leads_filters', { activeKpi: kpi });
+    navigate('/tulip/leads');
+  };
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -483,10 +496,27 @@ Keep it concise - this is for a dashboard quick view.`;
             <Grid item xs={6} sm={6} md={4}>
               <MetricCard
                 title="Leads Follow-up Today"
-                subtitle="Follow-up scheduled"
+                subtitle="Open leads due today or overdue (same as Leads page)"
                 value={metrics?.leads_followup_today || 0}
                 icon={<EventNoteIcon fontSize="large" />}
                 color="#9C27B0"
+                onClick={() => openLeadsWith('follow_up_today')}
+                footer={
+                  <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+                    <Chip
+                      size="small"
+                      label={`Due today ${metrics?.leads_followup_due_today ?? 0}`}
+                      onClick={(e) => { e.stopPropagation(); openLeadsWith('follow_up_due_today'); }}
+                      sx={{ fontWeight: 600, bgcolor: '#fff3e0', color: '#e65100' }}
+                    />
+                    <Chip
+                      size="small"
+                      label={`Overdue ${metrics?.leads_followup_overdue ?? 0}`}
+                      onClick={(e) => { e.stopPropagation(); openLeadsWith('follow_up_overdue'); }}
+                      sx={{ fontWeight: 600, bgcolor: '#ffebee', color: '#c62828' }}
+                    />
+                  </Box>
+                }
               />
             </Grid>
             <Grid item xs={6} sm={6} md={4}>
