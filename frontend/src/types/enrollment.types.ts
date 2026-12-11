@@ -149,6 +149,7 @@ export interface Enrollment {
   journey_state_note?: string | null;
   journey_state_label?: string | null;
   journey_state_closed?: boolean;
+  journey_service_key?: string | null;
   journey_state_by_name?: string | null;
   journey_state_at?: string | null;
   journey_state_history?: JourneyStateHistoryEntry[];

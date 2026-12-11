@@ -27,10 +27,11 @@ interface Props {
 const errDetail = (e: unknown, fallback: string) =>
   (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail || fallback;
 
-// The STATES key for this enrollment's service ("Tulip Antenatal" -> "Antenatal").
+// The STATES key for this enrollment's service, as matched by the server
+// (handles names like "Tulip Pre-Conception + Antenatal").
 export function serviceKey(enrollment: Enrollment, options: JourneyStateOptions | null): string | null {
-  const svc = (enrollment.journey_classification || enrollment.service_enrolled || '').toLowerCase().replace(/\s/g, '');
-  return Object.keys(options?.states || {}).find((k) => svc.includes(k.toLowerCase())) || null;
+  const key = enrollment.journey_service_key;
+  return key && options?.states?.[key] ? key : null;
 }
 
 /** Journey Status in the enrollment header: dropdown (grouped per service),

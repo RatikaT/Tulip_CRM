@@ -213,6 +213,7 @@ class EnrollmentResponse(BaseModel):
     journey_state_note: Optional[str] = None
     journey_state_label: Optional[str] = None
     journey_state_closed: bool = False
+    journey_service_key: Optional[str] = None     # which Journey Status list applies
     journey_state_by_name: Optional[str] = None
     journey_state_at: Optional[datetime] = None
     journey_state_history: List[dict] = []

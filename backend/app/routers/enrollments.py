@@ -151,6 +151,7 @@ def enrollment_to_response(enrollment: Enrollment) -> dict:
         "journey_state_note": enrollment.journey_state_note,
         "journey_state_label": js_label(enrollment.journey_state, enrollment.journey_state_note),
         "journey_state_closed": js_is_closed(enrollment.journey_state),
+        "journey_service_key": service_key(enrollment),   # which Journey Status list applies
         "journey_state_by_name": enrollment.journey_state_by_name,
         "journey_state_at": enrollment.journey_state_at,
         "journey_state_history": enrollment.journey_state_history or [],

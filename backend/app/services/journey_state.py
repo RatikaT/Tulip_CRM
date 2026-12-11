@@ -77,6 +77,45 @@ def _norm(x: Optional[str]) -> str:
     return (x or "").lower().replace(" ", "").replace("-", "")
 
 
+def _standard(svc: Optional[str]) -> Optional[str]:
+    """The standard service ("PreConception" | "Antenatal" | "MaternityWellness")
+    a configured name stands for, e.g. "Tulip Antenatal + Wellness" -> "Antenatal"."""
+    from app.models.journey_template import normalize_service
+    std = normalize_service(svc)
+    return std if std in DEFAULT_STATES else None
+
+
+async def upgrade_starter_lists() -> int:
+    """Services named after a standard one (e.g. "Tulip Pre-Conception") that
+    were seeded with the short starter list get that service's full list.
+    Only lists nobody has edited (exactly the starter list); existing statuses
+    are kept, so no enrollment loses its status. Idempotent."""
+    from app.models.journey_status_config import JourneyStatusItem, JourneyStatusConfig
+
+    starter = {(x, g.lower()) for g, xs in NEW_SERVICE_STATES.items() for x in xs}
+    n = 0
+    for row in await JourneyStatusConfig.find_all().to_list():
+        std = _standard(row.service)
+        if not std or row.service in DEFAULT_STATES:
+            continue
+        if {(it.label, it.group) for it in row.items} != starter or len(row.items) != len(starter):
+            continue
+        if {(x, g.lower()) for g, xs in DEFAULT_STATES[std].items() for x in xs} == starter:
+            continue                               # full list is the starter list (MaternityWellness)
+        items = [JourneyStatusItem(label=x, group=g.lower(), needs_note=x in (ACTIVE_OTHERS, CLOSED_OTHERS))
+                 for g, xs in DEFAULT_STATES[std].items() for x in xs]
+        have = {it.label for it in items}
+        for it in row.items:                       # keep anything not in the full list
+            if it.label not in have:
+                items.append(it)
+        row.items = items
+        row.updated_at = datetime.utcnow()
+        row.updated_by_name = f"System (full {std} list)"
+        await row.save()
+        n += 1
+    return n
+
+
 async def load_config() -> None:
     """Load Services (the shared Service dropdown) and each service's Journey
     Status list; seed any missing list. Safe to call any time."""
@@ -89,7 +128,7 @@ async def load_config() -> None:
     for svc in services:
         if svc in rows:
             continue
-        groups = DEFAULT_STATES.get(svc) or NEW_SERVICE_STATES
+        groups = DEFAULT_STATES.get(svc) or DEFAULT_STATES.get(_standard(svc)) or NEW_SERVICE_STATES
         items = [JourneyStatusItem(label=x, group=g.lower(), needs_note=x in (ACTIVE_OTHERS, CLOSED_OTHERS))
                  for g, xs in groups.items() for x in xs]
         rows[svc] = JourneyStatusConfig(service=svc, items=items)
@@ -129,7 +168,9 @@ def service_key(enrollment_or_service) -> Optional[str]:
         return exact
     from app.models.journey_template import normalize_service
     std = normalize_service(s)
-    return next((k for k in STATES if _norm(k) == _norm(std)), None)
+    return (next((k for k in STATES if _norm(k) == _norm(std)), None)
+            # services named after a standard one, e.g. "Tulip Antenatal"
+            or next((k for k in STATES if _standard(k) == std), None))
 
 
 def allowed_states(service) -> List[str]:

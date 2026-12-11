@@ -39,7 +39,10 @@ async def lifespan(app: FastAPI):
         logger.error(f"Journey migrate/seed failed (non-fatal): {e}")
     # Journey Status: one-time preset for enrollments that don't have one (idempotent).
     try:
-        from app.services.journey_state import preset_missing_states, sync_stopped_states, load_config
+        from app.services.journey_state import preset_missing_states, sync_stopped_states, load_config, upgrade_starter_lists
+        n = await upgrade_starter_lists()
+        if n:
+            logger.info(f"Journey Status: full list given to {n} service(s) named after a standard one")
         await load_config()
         n = await preset_missing_states()
         if n:
