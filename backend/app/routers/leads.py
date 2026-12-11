@@ -155,7 +155,8 @@ def lead_to_response(lead: Lead) -> dict:
 # counter, its click-through list, My Tasks and the Daily SPOC Report:
 # the lead is still open, and the person is its current owner (reassigned-to
 # if set, else assigned-to), so a reassigned lead no longer counts for both.
-CLOSED_LEAD_STATUSES = ["Enrolled", "Not Interested", "Lead Closed-No Response", "Duplicate"]
+# Leads that need no further follow-up: never due or overdue anywhere.
+CLOSED_LEAD_STATUSES = ["Enrolled", "Not Interested", "Lead Closed-No Response", "Duplicate", "Not Eligible", "Closed"]
 
 
 def owned_by(user_id: str) -> dict:

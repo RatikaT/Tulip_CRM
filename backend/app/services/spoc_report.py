@@ -35,7 +35,7 @@ from app.services.activity_log import (
 from app.utils.ist import ist_range_utc, to_ist
 from app.utils.mis_helpers import parse_dt
 
-CLOSED_STATUSES = {"Enrolled", "Not Interested", "Lead Closed-No Response", "Duplicate"}
+CLOSED_STATUSES = {"Enrolled", "Not Interested", "Lead Closed-No Response", "Duplicate", "Not Eligible", "Closed"}
 NO_SALE_STATUSES = {"Not Interested", "Lead Closed-No Response"}
 LEAD_ACTIONS = {STATUS, REMARK, CALL_ADDED, FOLLOWUP_DATE}
 ENR_ACTION_FIELDS = {"next_follow_up_date", "remarks", "customer_feedback", "journey_status"}

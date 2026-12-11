@@ -149,7 +149,7 @@ const ExpandableCell = ({ value }: { value: string | null }) => {
 };
 
 // Leads in these statuses aren't followed up, so their old dates aren't "overdue"
-const CLOSED_STATUSES = ['Enrolled', 'Not Interested', 'Lead Closed-No Response', 'Duplicate'];
+const CLOSED_STATUSES = ['Enrolled', 'Not Interested', 'Lead Closed-No Response', 'Duplicate', 'Not Eligible', 'Closed'];
 
 export default function LeadsPage() {
   const navigate = useNavigate();
