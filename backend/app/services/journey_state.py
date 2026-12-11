@@ -85,6 +85,48 @@ def _standard(svc: Optional[str]) -> Optional[str]:
     return std if std in DEFAULT_STATES else None
 
 
+# The shared Service list (Service Requested / Service Enrolled), as on the test CRM.
+STANDARD_SERVICE_LIST = ["Antenatal", "PreConception", "MaternityWellness"]
+
+
+async def standardize_services() -> List[str]:
+    """One-time: a Service list made of package names (e.g. "Tulip Pre-Conception",
+    "Tulip Antenatal + Wellness") becomes the three standard services. Each
+    standard service gets its full Journey Status list plus any status the old
+    names had, so every enrollment's status stays valid. Lead / enrollment
+    records are not changed (older names already count under their service).
+    Services that aren't named after a standard one are kept. Idempotent.
+    Returns the names replaced."""
+    from app.models.dropdown_config import DropdownConfig
+    from app.models.journey_status_config import JourneyStatusConfig, JourneyStatusItem
+
+    cfg = await DropdownConfig.find_one({"field_name": "service_enrolled"})
+    if not cfg:
+        return []
+    replaced = [o for o in cfg.options if o not in DEFAULT_STATES and _standard(o)]
+    if not replaced:
+        return []
+    rows = {r.service: r for r in await JourneyStatusConfig.find_all().to_list()}
+    for std in STANDARD_SERVICE_LIST:
+        row = rows.get(std) or JourneyStatusConfig(service=std, items=[
+            JourneyStatusItem(label=x, group=g.lower(), needs_note=x in (ACTIVE_OTHERS, CLOSED_OTHERS))
+            for g, xs in DEFAULT_STATES[std].items() for x in xs])
+        have = {it.label for it in row.items}
+        for old in replaced:
+            if _standard(old) == std and old in rows:
+                for it in rows[old].items:
+                    if it.label not in have:
+                        row.items.append(it); have.add(it.label)
+        row.updated_at = datetime.utcnow()
+        row.updated_by_name = "System (standard services)"
+        await (row.save() if row.id else row.insert())
+    custom = [o for o in cfg.options if o not in DEFAULT_STATES and not _standard(o)]
+    cfg.options = STANDARD_SERVICE_LIST + custom
+    cfg.updated_at = datetime.utcnow()
+    await cfg.save()
+    return replaced
+
+
 async def upgrade_starter_lists() -> int:
     """Services named after a standard one (e.g. "Tulip Pre-Conception") that
     were seeded with the short starter list get that service's full list.
